@@ -115,7 +115,6 @@ fn coreTests(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.buil
             .link_libc = true,
         }),
     });
-    if (androidLibcFile(b, target)) |file| tests.setLibCFile(file);
     tests.root_module.addCSourceFile(.{ .file = b.path("updater_spawn.c"), .flags = &.{"-std=c11"} });
     if (target.result.os.tag == .windows) tests.root_module.linkSystemLibrary("advapi32", .{});
     return tests;
@@ -155,13 +154,14 @@ pub fn build(b: *std.Build) void {
             .link_libc = true,
         }),
     });
-    if (libc_file) |file| helpers.setLibCFile(file);
     if (target.result.os.tag != .windows) helpers.root_module.addCSourceFile(.{ .file = b.path("sidecar_spawn.c"), .flags = &.{"-std=c11"} });
     if (target.result.os.tag != .windows) helpers.root_module.addCSourceFile(.{ .file = b.path("sidecar_owner.c"), .flags = &.{"-std=c11"} });
-    b.installArtifact(helpers);
+    // Android packages only Core. The desktop supervisor requires POSIX spawn extensions.
+    if (!target.result.abi.isAndroid()) b.installArtifact(helpers);
 
     if (target.result.os.tag == .windows) lib.root_module.linkSystemLibrary("advapi32", .{});
     const unit_tests = coreTests(b, target, optimize);
+    if (libc_file) |file| unit_tests.setLibCFile(file);
     const run_unit_tests = b.addRunArtifact(unit_tests);
     // Persist compiler outputs without reusing a previous test execution.
     run_unit_tests.has_side_effects = true;
