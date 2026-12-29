@@ -395,7 +395,20 @@ jobs:
             cmake \
             pkg-config \
             xvfb xauth libxtst6 dbus-x11 dunst libglib2.0-bin openbox zenity x11-utils xdotool x11-xserver-utils desktop-file-utils \
+            adwaita-icon-theme hicolor-icon-theme \
             mesa-utils mesa-vulkan-drivers vulkan-tools libegl1 libegl-mesa0 libgl1-mesa-dri
+
+      - name: Restore Linux icon theme files on Blacksmith
+        if: matrix.platform == 'linux' && runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          icon_root="$(mktemp -d)"
+          trap 'rm -rf "$icon_root"' EXIT
+          (cd "$icon_root" && apt-get download adwaita-icon-theme hicolor-icon-theme)
+          for package in "$icon_root"/*.deb; do
+            dpkg-deb -x "$package" "$icon_root/root"
+          done
+          sudo cp -a "$icon_root/root/usr/share/icons/." /usr/share/icons/
 
       - name: Cache compiler and dependency inputs
         uses: ./.github/actions/build-cache
@@ -646,6 +659,10 @@ jobs:
           } else {
             & ./scripts/prepare-windows-desktop.ps1
           }
+
+      - name: Seed verified Hutch toolchains from vendored compilers
+        run: node ../package/scripts/hutch-toolchain-cache.mjs
+        working-directory: kitchen
 
       - name: Verify Spark socket delivery on Windows and macOS
         if: runner.os != 'Linux'
@@ -977,10 +994,6 @@ jobs:
           echo "Available signing identities:"
           security find-identity -v -p codesigning build.keychain
           rm certificate.p12
-
-      - name: Seed verified Hutch toolchains from vendored compilers
-        run: node ../package/scripts/hutch-toolchain-cache.mjs
-        working-directory: kitchen
 
       - name: Install Kitchen dependencies
         run: hutch run install

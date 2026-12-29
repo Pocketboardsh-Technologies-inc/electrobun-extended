@@ -17,6 +17,14 @@ const appIdentifier = variantKey
 	? `sh.blackboard.electrobun-kitchen.${variantKey}`
 	: "sh.blackboard.electrobun-kitchen";
 
+const macSigning = Boolean(process.env.ELECTROBUN_DEVELOPER_ID) &&
+	process.env.HAS_MACOS_CERTIFICATE !== "false";
+const macNotarization = macSigning && Boolean(
+	process.env.ELECTROBUN_APPLEID &&
+	process.env.ELECTROBUN_APPLEIDPASS &&
+	process.env.ELECTROBUN_TEAMID,
+);
+
 export default {
 	app: {
 		name: appName,
@@ -198,8 +206,8 @@ export default {
 				"views/playgrounds/fullsize-frame-repro/index.html",
 		},
 		mac: {
-			codesign: true,
-			notarize: true,
+			codesign: macSigning,
+			notarize: macNotarization,
 			bundleCEF,
 			defaultRenderer,
 			bundleWGPU: true,

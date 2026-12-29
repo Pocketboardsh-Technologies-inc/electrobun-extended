@@ -44,7 +44,7 @@ timeout --kill-after=5s 190s docker run --init --cidfile "$scratch/cid" \
     for nic in /sys/class/net/*; do
       case "${nic##*/}" in
         lo) ;;
-        tunl0|ip6tnl0)
+        erspan0|gre0|gretap0|ip6erspan0|ip6gre0|ip6tnl0|ip6_vti0|ip_vti0|sit0|tunl0)
           flags=$(cat "$nic/flags")
           (( (flags & 1) == 0 )) || { echo "Unexpected active tunnel $nic" >&2; exit 1; }
           ;;

@@ -148,6 +148,14 @@ export function start(): void {
   writeFileSync(join(resources, 'view.html'), '<main>Welcome</main>')
   writeFileSync(join(resources, 'style.css'), '')
   const app = bundleSpark({ devkit: kit, resources, output: dir, name, identifier, version, optimize: 'releaseFast' })
+  // The fixture asserts that its hidden host is not active. A logged-in CI
+  // desktop can auto-activate a regular-policy app at launch, so make only the
+  // disposable test bundle an accessory app. The menu is still exercised
+  // through NSApp.mainMenu and performActionForItemAtIndex.
+  const plist = join(app, 'Contents/Info.plist')
+  const marker = '<key>NSHighResolutionCapable</key>'
+  assert.equal(read(plist).split(marker).length, 2)
+  writeFileSync(plist, read(plist).replace(marker, '<key>LSUIElement</key><true/>\n' + marker))
   const contents = join(app, 'Contents')
   const res = join(contents, 'Resources')
   copyFileSync(join(work, 'spark'), join(contents, 'MacOS/spark'))

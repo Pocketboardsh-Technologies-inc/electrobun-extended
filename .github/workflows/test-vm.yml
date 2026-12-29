@@ -273,7 +273,20 @@ jobs:
             build-essential \
             cmake \
             pkg-config \
-            xvfb xauth libxtst6 openbox dbus-x11 dunst libglib2.0-bin mesa-utils mesa-vulkan-drivers vulkan-tools
+            xvfb xauth libxtst6 openbox dbus-x11 dunst libglib2.0-bin mesa-utils mesa-vulkan-drivers vulkan-tools \
+            adwaita-icon-theme hicolor-icon-theme
+
+      - name: Restore Linux icon theme files on Blacksmith
+        if: runner.os == 'Linux' && runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          icon_root="$(mktemp -d)"
+          trap 'rm -rf "$icon_root"' EXIT
+          (cd "$icon_root" && apt-get download adwaita-icon-theme hicolor-icon-theme)
+          for package in "$icon_root"/*.deb; do
+            dpkg-deb -x "$package" "$icon_root/root"
+          done
+          sudo cp -a "$icon_root/root/usr/share/icons/." /usr/share/icons/
 
       - name: Cache compiler and dependency inputs
         uses: ./.github/actions/build-cache
