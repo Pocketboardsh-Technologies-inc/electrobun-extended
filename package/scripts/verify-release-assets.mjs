@@ -53,7 +53,7 @@ const productPlatforms = {
 		target: { os: "win", arch: "arm64" },
 	},
 };
-const platformKeys = Object.keys(productPlatforms).sort();
+const platformKeys = Object.keys(productPlatforms).filter(key => key !== "macos-x64").sort();
 
 function fail(message) {
 	throw new Error(`Electrobun release assets: ${message}`);

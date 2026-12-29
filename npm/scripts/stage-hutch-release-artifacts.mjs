@@ -213,6 +213,7 @@ export async function stageHutchReleaseArtifacts(options) {
 	try {
 		const stagedPlatforms = {};
 		for (const platform of HUTCH_RELEASE_PLATFORMS) {
+			if (platform === "macos-x64") continue;
 			const descriptor = archiveDescriptor(platform, platforms[platform]);
 			const bytes = await fetchBytes(
 				fetchImpl,
