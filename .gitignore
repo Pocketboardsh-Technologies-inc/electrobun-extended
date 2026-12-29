@@ -48,3 +48,4 @@ build-aab-baseline.*
 build-debug-baseline.*
 package/*-baseline.log
 logs/
+/.ci-cef-wrapper/
