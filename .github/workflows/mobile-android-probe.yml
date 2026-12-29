@@ -117,6 +117,11 @@ jobs:
           kill -0 "$pid"
           timeout 120 adb wait-for-device
           until [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]]; do sleep 2; done
+          # First-boot SDK setup can hang over Spark on the disposable Google APIs AVD.
+          if adb -e shell pm path com.google.android.googlesdksetup | grep -q '^package:'; then
+            adb -e shell pm disable-user --user 0 com.google.android.googlesdksetup
+            adb -e shell am force-stop com.google.android.googlesdksetup
+          fi
           adb shell input keyevent 82
           adb shell settings put system screen_off_timeout 600000
           bash package/src/mobile/android/smoke.sh templates/spark-mobile/build/dev-android/*.apk
