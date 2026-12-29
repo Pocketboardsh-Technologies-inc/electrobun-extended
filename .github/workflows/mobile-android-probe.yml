@@ -4,6 +4,7 @@ on:
   push:
     branches: [prototype/mobile-combined]
     paths:
+      - 'android-lab/artifacts/android-x64*/*.apk'
       - 'package/src/mobile/android/**'
       - 'package/src/mobile/native/**'
       - 'package/src/mobile/*.js'
@@ -47,6 +48,17 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: useblacksmith/checkout@v1
+      - name: Verify Bun 1.5.0 in both Android Lab APKs
+        shell: bash
+        run: |
+          # Official Bun 1.5.0 x64 and baseline archives contain the same executable.
+          expected=b4ee8036c5687657c19d355f175a5522893b5511f1ab8846144abdfcf0356264
+          for variant in android-x64 android-x64-baseline; do
+            apk="android-lab/artifacts/$variant/Electrobun-Android-Lab-0.1.0-debug.apk"
+            actual=$(unzip -p "$apk" lib/x86_64/libbun.so | sha256sum | cut -d' ' -f1)
+            echo "$apk: $actual"
+            test "$actual" = "$expected"
+          done
       - uses: useblacksmith/checkout@v1
         with:
           repository: blackboardsh/hutch
