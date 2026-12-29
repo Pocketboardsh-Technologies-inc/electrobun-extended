@@ -1,3 +1,4 @@
+# Push changes to this workflow on prototype/mobile-combined to rerun the Android probe.
 name: Android mobile probe
 on:
   push:
