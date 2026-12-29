@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { preloadScript } from "../preload/.generated/compiled.js";
-import { bridgeRelativePath, renderBridgeScript } from "./bridge.js";
+import { bridgeRelativePath, renderBridgeScript } from "./android-bridge.js";
 import {
 	HMR_MANIFEST_PATH,
 	hmrModulePath,

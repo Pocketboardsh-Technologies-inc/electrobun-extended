@@ -37,7 +37,7 @@ export {
 } from "./config.js";
 export type { ResolveMobileConfigOptions } from "./config.js";
 
-export { bridgeRelativePath, BRIDGE_DIRECTORY, BRIDGE_FILE, renderBridgeScript } from "./bridge.js";
+export { bridgeRelativePath, BRIDGE_DIRECTORY, BRIDGE_FILE, renderBridgeScript } from "./android-bridge.js";
 export { buildMobileAssets } from "./views.js";
 export type { BuildMobileAssetsOptions, MobileAssetsResult } from "./views.js";
 

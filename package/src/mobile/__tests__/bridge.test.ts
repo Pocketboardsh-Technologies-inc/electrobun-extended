@@ -4,7 +4,7 @@ import {
 	BRIDGE_DIRECTORY,
 	BRIDGE_FILE,
 	renderBridgeScript,
-} from "../bridge.js";
+} from "../android-bridge.js";
 
 interface FakeGlobal extends Record<string, unknown> {
 	__electrobunMobile: {
