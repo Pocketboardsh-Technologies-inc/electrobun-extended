@@ -1,0 +1,370 @@
+name: Release macOS Intel
+
+concurrency:
+  group: electrobun-release-macos-intel-${{ inputs.tag }}
+  cancel-in-progress: false
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag to complete with macOS Intel (e.g. v2.0.9-beta.63)'
+        required: true
+        type: string
+      publish:
+        description: 'Attach the macOS Intel archives and refreshed indexes to the existing release'
+        required: false
+        type: boolean
+        default: true
+
+env:
+  ELECTROBUN_CI_EXCLUDE_COTTONTAIL: '1'
+  HUTCH_RUNTIME: bun
+  HUTCH_NO_UPDATE_CHECK: '1'
+
+permissions:
+  contents: read
+
+jobs:
+  shaders:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.22.1'
+
+      - name: Install the pinned Thunder shader translator
+        run: cargo install naga-cli --version 30.0.2 --locked
+
+      - name: Generate GPU UI SDK shaders
+        run: node package/scripts/stage-spark-shaders.mjs "$RUNNER_TEMP/spark-sdk-shaders"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: spark-sdk-shaders
+          path: ${{ runner.temp }}/spark-sdk-shaders
+          if-no-files-found: error
+          overwrite: true
+
+  build-macos-intel:
+    needs: [shaders]
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    env:
+      ELECTROBUN_BUILD_ARCH: x64
+      EXPECTED_HUTCH_VERSION: '0.32.0-canary.13'
+      EXPECTED_PAIRED_COTTONTAIL_VERSION: '0.7.3'
+      EXPECTED_COTTONTAIL_VERSION: '0.7.3'
+      EXPECTED_APP_COTTONTAIL_VERSION: '0.7.9-canary.1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Log disk space (job start)
+        shell: bash
+        run: |
+          echo "Runner OS: $RUNNER_OS"
+          df -h /
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.22.1'
+          cache: npm
+          cache-dependency-path: package/package-lock.json
+
+      - name: Verify native macOS runner architecture
+        shell: bash
+        env:
+          EXPECTED_ARCH: x64
+        run: |
+          expected_machine=x86_64
+          test "$(uname -m)" = "$expected_machine"
+          test "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1
+          node -e 'if (process.arch !== process.env.EXPECTED_ARCH) throw new Error(`Expected native ${process.env.EXPECTED_ARCH} Node, got ${process.arch}`)'
+
+      - name: Verify release tag and version
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_PACKAGE_JSON: package/package.json
+          EXPLICIT_PRERELEASE: 'false'
+        run: node package/scripts/verify-release-version.mjs
+
+      - name: Install Hutch
+        uses: ./.github/actions/install-hutch
+        with:
+          channel: canary
+
+      - uses: ./.github/actions/managed-compiler
+
+      - name: Verify template toolchain compatibility
+        run: node package/scripts/verify-release-toolchain.mjs --template-pairing --bun-only
+
+      - name: Install dependencies
+        run: hutch run install
+        working-directory: package
+
+      - name: Free disk space (macOS)
+        shell: bash
+        run: |
+          echo "Disk space before cleanup:"
+          df -h /
+          free_kib="$(df -Pk "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')"
+          if [[ "$free_kib" =~ ^[0-9]+$ ]] && (( free_kib >= 80 * 1024 * 1024 )); then
+            echo "At least 80 GiB available. Keeping all installed SDKs."
+            exit 0
+          fi
+          selected_xcode_root="$(cd "$(xcode-select -p)/../.." && pwd -P)"
+          case "$selected_xcode_root" in
+            /Applications/Xcode*.app) ;;
+            *)
+              echo "Refusing to remove Xcode installs: unexpected selected Xcode root: $selected_xcode_root" >&2
+              exit 1
+              ;;
+          esac
+          echo "Preserving selected Xcode: $selected_xcode_root"
+          for xcode_root in /Applications/Xcode_*.app; do
+            [[ -d "$xcode_root" && ! -L "$xcode_root" ]] || continue
+            resolved_xcode_root="$(cd "$xcode_root" && pwd -P)"
+            case "$resolved_xcode_root" in
+              /Applications/Xcode_*.app) ;;
+              *)
+                echo "Refusing to remove unexpected Xcode root: $resolved_xcode_root" >&2
+                exit 1
+                ;;
+            esac
+            if [[ "$resolved_xcode_root" != "$selected_xcode_root" ]]; then
+              echo "Removing unused Xcode: $resolved_xcode_root"
+              sudo rm -rf "$resolved_xcode_root"
+            fi
+          done
+          rm -rf "$HOME/Library/Developer/Xcode/DerivedData" || true
+          rm -rf "$HOME/Library/Developer/Xcode/Archives" || true
+          rm -rf "$HOME/Library/Developer/Xcode/iOS DeviceSupport" || true
+          rm -rf "$HOME/Library/Caches" || true
+          rm -rf "$HOME/Library/Logs" || true
+          echo "Disk space after cleanup:"
+          df -h /
+
+      - name: Cache compiler and dependency inputs
+        uses: ./.github/actions/build-cache
+        with:
+          job: build
+          ref: refs/tags/${{ inputs.tag }}
+
+      - name: Get CEF version for cache key
+        id: cef-version
+        shell: bash
+        run: |
+          CEF_VER=$(grep "const CEF_VERSION " package/src/shared/cef-version.ts | head -1 | sed "s/.*\`\(.*\)\`.*/\1/" | tr '+' '-')
+          echo "version=$CEF_VER" >> $GITHUB_OUTPUT
+
+      - name: Restore static CEF wrapper
+        id: cef-wrapper
+        uses: ./.github/actions/cef-wrapper
+        with:
+          image: macos-15-intel
+
+      - name: Cache core build dependencies
+        uses: actions/cache@v5
+        with:
+          path: |
+            package/vendors/zig
+            package/vendors/zig-asar
+            package/vendors/zig-bsdiff
+            package/vendors/zig-zstd
+            package/vendors/wgpu
+          key: core-build-dependencies-darwin-x64-${{ hashFiles('package/src/shared/build-dependencies.ts') }}
+
+      - name: Cache process_helper binary
+        uses: actions/cache@v5
+        with:
+          path: |
+            package/src/native/build/process_helper
+            package/src/native/build/process_helper.exe
+          key: process-helper-${{ runner.environment }}-darwin-x64-${{ steps.cef-version.outputs.version }}-${{ hashFiles('package/src/native/**/cef_process_helper_*', 'package/scripts/macos-release.js') }}-macos-15-intel
+
+      - uses: ./.github/actions/vendor-compiler
+
+      - name: Install the Spark compiler dependencies
+        run: npm ci --prefix package/src/browser/hop
+
+      - name: Fetch GPU UI SDK shaders
+        uses: actions/download-artifact@v7
+        with:
+          name: spark-sdk-shaders
+          path: ${{ runner.temp }}/spark-sdk-shaders
+
+      - name: Verify the Thunder ray fixture
+        shell: bash
+        run: |
+          fixture="$RUNNER_TEMP/spark-sdk-shaders/ray-query.ts"
+          if [[ ! -s "$fixture" ]]; then
+            echo "Missing GPU UI shader fixture: $fixture" >&2
+            exit 1
+          fi
+          echo "ELECTROBUN_SPARK_RAY_FIXTURE=$fixture" >> "$GITHUB_ENV"
+
+      - name: Build for darwin-x64
+        env:
+          ELECTROBUN_CEF_WRAPPER_KEY: ${{ steps.cef-wrapper.outputs.hit == 'true' && steps.cef-wrapper.outputs.key || '' }}
+          ELECTROBUN_SPARK_SHADERS: ${{ runner.temp }}/spark-sdk-shaders
+          ELECTROBUN_MACOS_SYMBOLS_DIR: ${{ runner.temp }}/macos-runtime-symbols
+        run: node scripts/package-release.js
+        working-directory: package
+
+      - name: Upload macOS Intel core artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: electrobun-core-darwin-x64
+          path: package/electrobun-core-darwin-x64.tar.gz
+          if-no-files-found: error
+
+      - name: Upload macOS Intel CEF artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: electrobun-cef-darwin-x64
+          path: package/electrobun-cef-darwin-x64.tar.gz
+          if-no-files-found: error
+
+  publish-macos-intel:
+    needs: [build-macos-intel]
+    if: ${{ inputs.publish }}
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Check out release tag tooling
+        uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+
+      - name: Check out macOS Intel release merger
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/merge-macos-intel-release.mjs
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.22.1'
+
+      - name: Verify release tag and version
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_PACKAGE_JSON: package/package.json
+          EXPLICIT_PRERELEASE: 'false'
+        run: node package/scripts/verify-release-version.mjs
+
+      - name: Download macOS Intel core artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: electrobun-core-darwin-x64
+          path: artifacts
+
+      - name: Download macOS Intel CEF artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: electrobun-cef-darwin-x64
+          path: artifacts
+
+      - name: Stage paired Hutch archives
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: >-
+          node npm/scripts/stage-hutch-release-artifacts.mjs
+          --output artifacts/hutch
+          --repository "$GITHUB_REPOSITORY"
+          --tag "$RELEASE_TAG"
+
+      - name: Download existing release indexes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p existing
+          gh release download "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern electrobun-artifacts.json \
+            --pattern hutch-artifacts.json \
+            --dir existing
+
+      - name: Merge macOS Intel into release indexes
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: >-
+          node .release-tools/scripts/merge-macos-intel-release.mjs
+          --artifacts artifacts
+          --existing existing
+          --repository "$GITHUB_REPOSITORY"
+          --tag "$RELEASE_TAG"
+
+      - name: Upload macOS Intel archives to the existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release upload "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber \
+            artifacts/electrobun-core-darwin-x64.tar.gz \
+            artifacts/electrobun-cef-darwin-x64.tar.gz \
+            artifacts/hutch/electrobun-hutch-macos-x64.tar.gz
+
+      - name: Publish refreshed immutable release indexes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release upload "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber \
+            artifacts/electrobun-artifacts.json \
+            artifacts/hutch-artifacts.json
+
+      - name: Verify complete published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          metadata="$(mktemp)"
+          staged="$(mktemp -d)"
+          cleanup() {
+            rm -f -- "$metadata"
+            rm -rf -- "$staged"
+          }
+          trap cleanup EXIT
+          gh release view "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --json isDraft,isPrerelease,assets \
+            >"$metadata"
+          jq -e '.isDraft == false' "$metadata" >/dev/null
+          gh release download "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --dir "$staged"
+          node package/scripts/verify-release-assets.mjs \
+            --actual "$staged" \
+            --repository "$GITHUB_REPOSITORY" \
+            --tag "$RELEASE_TAG"
